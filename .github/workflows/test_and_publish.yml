@@ -101,6 +101,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The CUDA GPU studios are multi-GB images. Remove the preinstalled
+      # toolchains and stale images so the runner has room for them.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker image prune -af || true
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -139,6 +147,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # The CUDA GPU studios are multi-GB images. Remove the preinstalled
+      # toolchains and stale images so the runner has room for them.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker image prune -af || true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

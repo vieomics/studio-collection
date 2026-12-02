@@ -9,9 +9,119 @@ setup.
 
 | Studio | Directory | Base image | Web port | Notes |
 | --- | --- | --- | --- | --- |
-| code-server | [`code-server/`](code-server/) | `codercom/code-server:4.143.1-noble` | `8080` | Root runtime, direct `apt`, Zsh/Oh My Zsh, Pixi, OpenCode, nf-core extension pack, Dark Modern; auth handled by the platform |
+| code-server | [`code-server/`](code-server/) | `codercom/code-server:4.143.1-noble` | `8080` | `coder` runtime with passwordless sudo, direct `apt`, Zsh/Oh My Zsh, Pixi, OpenCode, nf-core extension pack, Dark Modern; auth handled by the platform |
 | rstudio | [`rstudio/`](rstudio/) | `rocker/rstudio:4.6.1` | `8787` | RStudio Server with Pixi R 4.6.1, Zsh/Oh My Zsh, CRAN/Pixi package installs; auth handled by the platform |
 | jupyterlab | [`jupyterlab/`](jupyterlab/) | `ubuntu:26.04` | `8888` | JupyterLab from Pixi with Pixi Python/R kernels, Zsh/Oh My Zsh, no app auth |
+| code-server (GPU) | [`code-server-gpu/`](code-server-gpu/) | `codercom/code-server:4.143.1-noble` + CUDA 12.4.1 | `8081` | GPU sibling of code-server; CUDA 12.4.1 runtime, cuDNN 9.1, NCCL 2.21; host driver 580 |
+| rstudio (GPU) | [`rstudio-gpu/`](rstudio-gpu/) | `rocker/rstudio:4.6.1` + CUDA 12.4.1 | `8788` | GPU sibling of RStudio Server; CUDA 12.4.1 runtime, cuDNN 9.1, NCCL 2.21; host driver 580 |
+| jupyterlab (GPU) | [`jupyterlab-gpu/`](jupyterlab-gpu/) | `ubuntu:26.04` + CUDA 12.4.1 | `8889` | GPU sibling of JupyterLab; CUDA 12.4.1, cuDNN 9.1, NCCL 2.21, PyTorch 2.6.0+cu124; host driver 580 |
+
+## GPU studios
+
+The three GPU studios are drop-in siblings of the CPU studios. They keep the
+same application content and add the NVIDIA CUDA 12.4.1 runtime, cuDNN 9.1, and
+NCCL 2.21 user-space libraries. The JupyterLab GPU studio also ships PyTorch
+2.6.0+cu124, torchvision, and torchaudio.
+
+The CUDA libraries are copied from
+`nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04` (pinned by digest in each
+Dockerfile). No NVIDIA driver is installed in the images: the host driver is
+injected by the NVIDIA Container Toolkit. The images were validated by loading
+the CUDA 12.4 runtime (`libcudart` reports `12040`), cuDNN 9.1, and NCCL on their
+Ubuntu 24.04 and 26.04 bases.
+
+| CPU studio | CPU port | GPU studio | GPU port |
+| --- | --- | --- | --- |
+| `code-server` | `8080` | `code-server-gpu` | `8081` |
+| `rstudio` | `8787` | `rstudio-gpu` | `8788` |
+| `jupyterlab` | `8888` | `jupyterlab-gpu` | `8889` |
+
+The ports and container names differ, so a CPU studio and its GPU sibling can
+run on the same host at the same time.
+
+### GPU host requirements
+
+- Ubuntu host (22.04, 24.04, or 26.04) on x86_64.
+- NVIDIA driver **580** (R580). CUDA 12.4 requires driver `>= 550.54.14`;
+  driver 580 is newer and backward compatible with CUDA 12.x.
+- Docker Engine with Compose v2 (GPU device reservations).
+- [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+  configured for Docker.
+
+Driver 580 reports `CUDA Version: 13.0` in `nvidia-smi` because that is the
+maximum CUDA API in the driver branch. This does **not** change the container
+toolkit: the GPU studios run CUDA 12.4.1 user space, and CUDA 12.4 applications
+work normally.
+
+### Prepare an Ubuntu GPU host
+
+```bash
+# 1. NVIDIA driver 580
+sudo ubuntu-drivers install nvidia-driver-580
+# or: sudo apt install nvidia-driver-580
+sudo reboot
+nvidia-smi
+
+# 2. Docker Engine
+#    https://docs.docker.com/engine/install/ubuntu/
+
+# 3. NVIDIA Container Toolkit
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | \
+  sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
+  sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
+  sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt-get update
+sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+Verify the host before building the images:
+
+```bash
+./scripts/check-gpu-host.sh
+```
+
+The script checks the Ubuntu version, driver 580, Docker, the NVIDIA toolkit,
+and runs a CUDA 12.4 container with `nvidia-smi`. Set `RUN_SMOKE_TEST=0` to skip
+the container pull.
+
+### Run the GPU studios
+
+With Docker Compose (requests all GPUs):
+
+```bash
+cd code-server-gpu && cp .env.example .env && docker compose up --build -d
+# repeat for rstudio-gpu and jupyterlab-gpu
+```
+
+Limit the visible GPUs with `NVIDIA_VISIBLE_DEVICES=0` or `0,1` in the studio
+`.env` file. With the Makefiles on a GPU host:
+
+```bash
+make -C code-server-gpu start GPU=1
+make -C rstudio-gpu start GPU=1
+make -C jupyterlab-gpu start GPU=1
+```
+
+`GPU=1` adds `--gpus all`. Without it, `make start` runs the container on CPU
+only; that is how CI smoke-tests the images, and `make test` then checks the
+CUDA user-space libraries without requiring a GPU.
+
+### GPU tests
+
+On a GPU host, run the GPU assertions:
+
+```bash
+make -C code-server-gpu test GPU=1
+make -C rstudio-gpu test GPU=1
+make -C jupyterlab-gpu test GPU=1
+```
+
+These require `nvidia-smi` inside the container, driver 580 or newer, and (for
+JupyterLab) `torch.cuda.is_available() == True`. CI runs on CPU-only runners, so
+it uses the default `GPU=0` checks.
 
 ## Repository conventions
 
@@ -19,8 +129,12 @@ setup.
   Never build from `latest`.
 - **One directory per studio.** Each directory contains a `Dockerfile`,
   `README.md`, `compose.yaml`, and `.env.example`.
-- **Use the upstream user model.** The code-server studio runs as root so
-  `apt install` works directly. Document that container root is not host root.
+- **Use the upstream user model.** The code-server studio runs as the
+  unprivileged `coder` user with passwordless sudo, so `apt install` works
+  directly. Document that container root is not host root.
+- **GPU studios mirror a CPU studio.** Keep the application version and features
+  in sync with the CPU sibling, and add CUDA as a pinned layer. GPU images use
+  different ports and container names so they can run beside the CPU studio.
 - **Keep runtime state in the home volume.** For code-server, that is
   `/home/coder`. Anything baked into that path at build time is hidden when the
   volume is mounted.
@@ -59,6 +173,16 @@ make -C code-server test
 make -C code-server stop
 ```
 
+For a GPU studio on a prepared host, add `GPU=1`:
+
+```bash
+make -C code-server-gpu start GPU=1
+make -C code-server-gpu test GPU=1
+```
+
+Without `GPU=1`, the GPU images still start on a CPU-only host and their tests
+check the CUDA user-space libraries without touching a device.
+
 ## Additional features
 
 The code-server studio adds:
@@ -81,8 +205,8 @@ Each studio has its own Makefile. Run these from the studio directory, or with
 | Target | Description |
 | --- | --- |
 | `make dev` | Build `$(IMAGE_NAME):$(TAG)` |
-| `make start` | Build and run the container as `<studio>-dev` on port `8080` |
-| `make test` | Check health, no-login mode, zsh/plugins, nf-core extensions, Pixi, and OpenCode |
+| `make start` | Build and run the container as `<studio>-dev`; GPU studios accept `GPU=1` to add `--gpus all` |
+| `make test` | Check health, no-login mode, app-specific tools, and CUDA user-space libraries; GPU studios accept `GPU=1` for device assertions |
 | `make stop` | Remove the studio container |
 | `make publish` | Build and push `$(IMAGE_NAME):$(TAG)` to Docker Hub |
 
@@ -106,6 +230,8 @@ detects changed studio folders and builds them in parallel with a matrix:
 - **Push to `main`**: build, test, and publish every changed studio.
 - A workflow-file change selects all studios.
 - Manual dispatch selects all studios.
+- GPU studios build and start without `GPU=1` on the CPU-only GitHub runner. The
+  device assertions are opt-in with `GPU=1` and run on a real GPU host.
 
 ### Publish a PR image for testing
 
@@ -152,6 +278,8 @@ The images include third-party components under their own licenses:
 | R | GPL-2.0 / GPL-3.0 |
 | rocker/rstudio image scripts | GPL-2.0-or-later |
 | Ubuntu packages | GPL/LGPL/mixed |
+| NVIDIA CUDA / cuDNN / NCCL | NVIDIA Deep Learning Container License |
+| PyTorch / torchvision / torchaudio | BSD-3-Clause / BSD-2-Clause |
 | Pixi | BSD-3-Clause |
 | OpenCode | MIT |
 | Oh My Zsh | MIT |
