@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+
+name: studio-jupyterlab-gpu
+
+services:
+  jupyterlab-gpu:
+    build:
+      context: .
+      args:
+        STUDIO_VERSION: ${STUDIO_VERSION:-2026-12-02}
+        PIXI_VERSION: ${PIXI_VERSION:-0.83.0}
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.12}
+        R_VERSION: ${R_VERSION:-4.5.3}
+        TORCH_VERSION: ${TORCH_VERSION:-2.6.0}
+        TORCHVISION_VERSION: ${TORCHVISION_VERSION:-0.21.0}
+        TORCHAUDIO_VERSION: ${TORCHAUDIO_VERSION:-2.6.0}
+    image: studio-collection/jupyterlab-gpu:${STUDIO_VERSION:-2026-12-02}-cu12.4
+    container_name: studio-jupyterlab-gpu
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    ports:
+      - "${JUPYTER_GPU_PORT:-8889}:8888"
+    volumes:
+      - ./data:/home/jovyan
+    shm_size: ${SHM_SIZE:-2g}
+    # Docker Compose requests all NVIDIA GPUs. The host needs driver 580 and
+    # nvidia-container-toolkit. For CPU-only smoke tests use `make start`.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped

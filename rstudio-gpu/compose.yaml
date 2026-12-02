@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+
+name: studio-rstudio-gpu
+
+services:
+  rstudio-gpu:
+    build:
+      context: .
+      args:
+        RSTUDIO_VERSION: ${RSTUDIO_VERSION:-4.6.1}
+        PIXI_VERSION: ${PIXI_VERSION:-0.83.0}
+        R_PIXI_VERSION: ${R_PIXI_VERSION:-4.6.1}
+    image: studio-collection/rstudio-gpu:${RSTUDIO_VERSION:-4.6.1}-cu12.4
+    container_name: studio-rstudio-gpu
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    ports:
+      - "${RSTUDIO_GPU_PORT:-8788}:8787"
+    volumes:
+      - ./data:/home/rstudio
+    shm_size: ${SHM_SIZE:-2g}
+    # Docker Compose requests all NVIDIA GPUs. The host needs driver 580 and
+    # nvidia-container-toolkit. For CPU-only smoke tests use `make start`.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
